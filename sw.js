@@ -1,4 +1,4 @@
-const CACHE_NAME = 'treasure-hunter-x-v3';
+const CACHE_NAME = 'treasure-hunter-x-v4';
 
 self.addEventListener('install', event => {
   self.skipWaiting();

@@ -462,6 +462,21 @@
         </div>
       </div>
 
+      <!-- 익명 계정 기기 이어하기(선택적 Google 연결) 안내 카드 -->
+      <div class="moments-preview-card" id="player-continuity-card" style="margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h3 style="margin-bottom:3px;">🔄 다른 기기에서도 내 기록 이어하기 (선택)</h3>
+            <p id="player-continuity-status" style="font-size:12.5px; color:var(--muted); margin:0;">
+              같은 스마트폰·브라우저에서는 기록이 자동 유지됩니다. 다른 기기로 옮겨 이어하려면 Google 계정을 연결해 두세요.
+            </p>
+          </div>
+          <button type="button" class="btn-moment-preview" id="btn-link-player-google">
+            🔗 Google 계정 연결하기
+          </button>
+        </div>
+      </div>
+
       <div id="vault-treasures-grid" class="vault-treasures-grid"></div>
     </section>
 
@@ -498,7 +513,7 @@
           <ol class="manual-step-list">
             <li>
               <strong>01 · 방 코드 입장</strong>
-              <p>안내받은 참여 코드(<code>GODISLOVE</code> 또는 <code>JESUS0691</code>)와 별명을 입력해 시작합니다. (카카오톡에서 열렸다면 메뉴에서 <strong>다른 브라우저로 열기</strong>를 권장합니다.)</p>
+              <p>진행자에게 안내받은 참여 코드와 별명을 입력해 시작합니다. (카카오톡에서 열렸다면 메뉴에서 <strong>다른 브라우저로 열기</strong> 후 입장해야 기록이 안전하게 유지됩니다.)</p>
             </li>
             <li>
               <strong>02 · 퀴즈 풀고 보물 열기</strong>
@@ -520,8 +535,8 @@
           <h3>⚙️ 행사 방 만들기 &amp; 운영 방법</h3>
           <ol class="manual-step-list">
             <li>
-              <strong>01 · 관리실 입장 (비밀번호: 1234)</strong>
-              <p><strong>[관리자]</strong> 메뉴에서 비밀번호 <code>1234</code>를 입력해 들어갑니다.</p>
+              <strong>01 · 관리실 입장 (Google 로그인)</strong>
+              <p><strong>[관리자]</strong> 메뉴에서 허용된 관리자 Google 계정으로 로그인해 들어갑니다.</p>
             </li>
             <li>
               <strong>02 · 현장에서 GPS 찍으며 보물 등록</strong>
@@ -548,42 +563,47 @@
         <p>새로운 게임방을 만들거나 보물 QR 스티커 인쇄 및 결과 엑셀을 다운로드합니다.</p>
       </div>
 
-      <!-- 관리자 로그인 게이트 -->
+      <!-- 관리자 로그인 게이트 (Google OAuth) -->
       <div id="admin-login-box" class="admin-auth-card">
-        <h3>🔑 관리자 인증</h3>
-        <p>관리자 비밀번호를 입력하세요. (기본값: <code>1234</code>)</p>
-        <form id="form-admin-login" class="admin-login-form">
-          <input type="password" id="input-admin-pass" value="1234" placeholder="비밀번호 (1234)" required />
-          <button type="submit" class="btn-primary-glow">관리실 들어가기</button>
-        </form>
+        <h3>🔐 관리자 Google 로그인</h3>
+        <p>허용된 관리자 Google 계정으로 로그인하면 게임방 개설, 보물 QR 인쇄, 결과 엑셀 다운로드를 이용할 수 있습니다.</p>
+        <div id="admin-auth-status" class="form-error hidden"></div>
+        <div class="admin-login-form" style="margin-top:14px;">
+          <button type="button" id="btn-admin-google-login" class="btn-primary-glow btn-full">
+            🔐 Google 계정으로 관리자 로그인
+          </button>
+        </div>
       </div>
 
       <!-- 관리자 메인 대시보드 -->
       <div id="admin-dashboard" class="admin-dashboard hidden">
+        <!-- 로그인된 관리자 정보 & 로그아웃 바 -->
         <div class="firebase-config-banner">
+          <div class="fb-banner-header" style="margin-bottom:0;">
+            <div>
+              <span class="stage-chip" id="admin-role-badge">👑 최고 관리자</span>
+              <h3 id="admin-email-display" style="margin-top:4px;">관리자 로그인됨</h3>
+            </div>
+            <button type="button" class="btn-ghost-sm" id="btn-admin-logout">로그아웃</button>
+          </div>
+        </div>
+
+        <!-- 👥 최고 관리자 전용: 운영자(다른 Google 계정) 추가/삭제 패널 -->
+        <div id="superadmin-operators-panel" class="firebase-config-banner hidden">
           <div class="fb-banner-header">
             <div>
-              <span class="stage-chip">🔥 FIREBASE CLOUD DB</span>
-              <h3>실시간 클라우드 DB 설정</h3>
+              <span class="stage-chip">👥 운영자 권한 관리 (최고 관리자 전용)</span>
+              <h3>다른 Google 계정에 운영권 부여하기</h3>
             </div>
-            <button type="button" class="btn-ghost-sm" id="btn-toggle-fb-guide">연동 안내</button>
           </div>
-
-          <div class="fb-input-row">
-            <input
-              type="url"
-              id="input-firebase-url"
-              placeholder="https://treasure-hunt-e306b-default-rtdb.firebaseio.com"
-            />
-            <button type="button" class="btn-primary-glow" id="btn-save-firebase-url">연결 저장</button>
-            <button type="button" class="btn-secondary-glass" id="btn-reset-cloud-seed">
-              기본 방(GODISLOVE / JESUS0691) 복원
-            </button>
-          </div>
-
-          <div id="fb-guide-collapse" class="fb-guide-box hidden">
-            <p>현재 <code>treasure-hunt-e306b-default-rtdb.firebaseio.com</code>에 실시간 연동되어 있습니다.</p>
-          </div>
+          <p class="card-sub">
+            교회 교사·사역자 등 다른 분의 Google 이메일을 추가하면, 그 계정으로도 관리실에 로그인해 보물찾기 방을 만들고 운영할 수 있습니다.
+          </p>
+          <form id="form-add-operator" class="fb-input-row" style="margin-bottom:12px;">
+            <input type="email" id="input-operator-email" placeholder="예: teacher@gmail.com" required />
+            <button type="submit" class="btn-primary-glow">➕ 운영자 추가</button>
+          </form>
+          <div id="operators-list" class="leaderboard-mini"></div>
         </div>
 
         <div class="admin-grid">
@@ -597,12 +617,15 @@
 
           <div class="admin-panel">
             <h3>✨ 새 게임방 만들기</h3>
+            <div class="demo-code-helper" style="margin-bottom:12px;">
+              <strong>⚠️ 보안 안내:</strong> 퀴즈 정답과 현장 확인 코드는 공개 저장소(GitHub 등) 파일에 절대 올리지 마세요. 여기 관리자 화면에서 입력하면 비공개 데이터베이스 경로에만 안전하게 저장됩니다.
+            </div>
             <form id="form-create-room" class="admin-create-form">
               <div class="form-row-2">
                 <div class="form-group">
                   <label>방 참여 코드</label>
                   <div style="display:flex; gap:6px;">
-                    <input type="text" id="admin-new-code" placeholder="예: GODISLOVE" required />
+                    <input type="text" id="admin-new-code" placeholder="예: YOUTH26" required />
                     <button type="button" class="btn-secondary-sm" id="btn-gen-random-code">🎲 랜덤</button>
                   </div>
                 </div>
@@ -634,7 +657,7 @@
               <div id="admin-treasure-rows" class="admin-treasure-rows"></div>
 
               <button type="submit" class="btn-primary-glow btn-full">
-                🚀 게임방 생성하기
+                🚀 새 게임방 안전하게 생성하기
               </button>
             </form>
           </div>
@@ -650,11 +673,14 @@
       <div class="modal-kicker">JOIN ADVENTURE</div>
       <h3>탐험에 참여하기</h3>
       <p>안내받은 참여 코드와 이름(별명)을 입력해 주세요.</p>
+      <div class="demo-code-helper" style="margin-bottom:12px;">
+        💡 카카오톡 안에서 열었다면 우측 메뉴(<code>⋮</code>) → <strong>다른 브라우저로 열기</strong> 후 입장하시면 기록이 안전하게 이어집니다!
+      </div>
 
       <form id="form-join-room" class="modal-form">
         <div class="form-group">
           <label for="input-join-code">참여 코드</label>
-          <input type="text" id="input-join-code" class="code-big-input" placeholder="GODISLOVE" required />
+          <input type="text" id="input-join-code" class="code-big-input" placeholder="방 코드 입력" required />
         </div>
         <div class="form-group">
           <label for="input-join-nickname">이름 (별명)</label>
@@ -683,7 +709,7 @@
             type="text"
             id="input-claim-code"
             class="code-big-input"
-            placeholder="예: EDEN01"
+            placeholder="현장 확인 코드 입력"
             autocomplete="off"
             required
           />
@@ -854,6 +880,6 @@
     </div>
   </div>
 
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

@@ -1,0 +1,6 @@
+backups/
+*backup*.json
+rules_original*.json
+*.bak
+.firebase/
+firebase-debug.log
