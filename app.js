@@ -56,7 +56,8 @@ const state = {
   roomData: null,
   publicRoomsMap: {},
   unlockedHints: {}, // { [treasureId]: hintText }
-  activeRoomUnsub: null,
+  activeRoomUnsubs: [],
+  liveRoomCache: null,
   roomsListUnsub: null,
 
   soundEnabled: true,
@@ -138,12 +139,41 @@ function buildPlayerRoomView(roomCode, publicRoom, uid) {
   // 서버 검증을 통과한 claims 기록과 관리자 전용 배점(treasures[tId].points)에서 점수 자동 합산!
   const scoreByUid = {};
   const countByUid = {};
+  const leaderMap = {};
+
+  Object.entries(participantsMap).forEach(([pUid, p]) => {
+    if (!p) return;
+    leaderMap[pUid] = {
+      uid: pUid,
+      nickname: p.nickname || '탐험가',
+      score: 0,
+      foundCount: 0,
+      lastActive: p.lastActive || ''
+    };
+  });
+
   Object.entries(claimsMap).forEach(([tId, claim]) => {
     const cUid = claim?.uid;
     if (!cUid) return;
     const pts = Number(treasuresMap[tId]?.points) || 300;
     scoreByUid[cUid] = (scoreByUid[cUid] || 0) + pts;
     countByUid[cUid] = (countByUid[cUid] || 0) + 1;
+    if (!leaderMap[cUid]) {
+      leaderMap[cUid] = {
+        uid: cUid,
+        nickname: claim.nickname || '탐험가',
+        score: 0,
+        foundCount: 0,
+        lastActive: claim.claimedAt || ''
+      };
+    } else if (claim.nickname && leaderMap[cUid].nickname === '탐험가') {
+      leaderMap[cUid].nickname = claim.nickname;
+    }
+  });
+
+  Object.keys(leaderMap).forEach(pUid => {
+    leaderMap[pUid].score = scoreByUid[pUid] || 0;
+    leaderMap[pUid].foundCount = countByUid[pUid] || 0;
   });
 
   const playerNode = uid && participantsMap[uid] ? participantsMap[uid] : null;
@@ -180,15 +210,9 @@ function buildPlayerRoomView(roomCode, publicRoom, uid) {
     }
   }
 
-  const leaderboard = Object.entries(participantsMap)
-    .map(([pUid, p]) => ({
-      uid: pUid,
-      nickname: p.nickname || '탐험가',
-      score: scoreByUid[pUid] || 0,
-      foundCount: countByUid[pUid] || 0,
-      lastActive: p.lastActive || ''
-    }))
-    .sort((a, b) => b.score - a.score || b.foundCount - a.foundCount);
+  const leaderboard = Object.values(leaderMap).sort(
+    (a, b) => b.score - a.score || b.foundCount - a.foundCount
+  );
 
   const myTreasures = claimed
     .filter(t => claimsMap[t.id]?.uid === uid)
@@ -817,10 +841,68 @@ function startDemoMode() {
 }
 
 function unsubscribeActiveRoom() {
-  if (state.activeRoomUnsub) {
-    state.activeRoomUnsub();
-    state.activeRoomUnsub = null;
+  if (Array.isArray(state.activeRoomUnsubs)) {
+    state.activeRoomUnsubs.forEach(unsub => {
+      try { unsub(); } catch (_) {}
+    });
   }
+  state.activeRoomUnsubs = [];
+  state.liveRoomCache = null;
+}
+
+// 참가자 보안 규칙(경로별 읽기 허용)에 맞춰 허용된 하위 경로만 조합해 읽는 함수
+async function fetchGranularRoomSnapshot(roomCode, uid) {
+  const metaSnap = await get(ref(db, `rooms_public/${roomCode}/meta`));
+  if (!metaSnap.exists()) return null;
+
+  const [treasuresSnap, feedSnap, nickSnap, targetSnap, joinedSnap, activeSnap, solvedSnap] = await Promise.all([
+    get(ref(db, `rooms_public/${roomCode}/treasures`)),
+    get(ref(db, `rooms_public/${roomCode}/feed`)),
+    get(ref(db, `rooms_public/${roomCode}/participants/${uid}/nickname`)),
+    get(ref(db, `rooms_public/${roomCode}/participants/${uid}/targetTreasureId`)),
+    get(ref(db, `rooms_public/${roomCode}/participants/${uid}/joinedAt`)),
+    get(ref(db, `rooms_public/${roomCode}/participants/${uid}/lastActive`)),
+    get(ref(db, `rooms_public/${roomCode}/participants/${uid}/solved`))
+  ]);
+
+  const treasures = treasuresSnap.exists() ? treasuresSnap.val() : {};
+  const claims = {};
+
+  await Promise.all(
+    Object.keys(treasures).map(async tId => {
+      const [cUidSnap, cNickSnap, cAtSnap] = await Promise.all([
+        get(ref(db, `rooms_public/${roomCode}/claims/${tId}/uid`)),
+        get(ref(db, `rooms_public/${roomCode}/claims/${tId}/nickname`)),
+        get(ref(db, `rooms_public/${roomCode}/claims/${tId}/claimedAt`))
+      ]);
+      if (cUidSnap.exists()) {
+        claims[tId] = {
+          uid: cUidSnap.val(),
+          nickname: cNickSnap.exists() ? cNickSnap.val() : '탐험가',
+          claimedAt: cAtSnap.exists() ? cAtSnap.val() : ''
+        };
+      }
+    })
+  );
+
+  const participants = {};
+  if (nickSnap.exists()) {
+    participants[uid] = {
+      nickname: nickSnap.val(),
+      targetTreasureId: targetSnap.exists() ? targetSnap.val() : null,
+      joinedAt: joinedSnap.exists() ? joinedSnap.val() : '',
+      lastActive: activeSnap.exists() ? activeSnap.val() : '',
+      solved: solvedSnap.exists() ? solvedSnap.val() : {}
+    };
+  }
+
+  return {
+    meta: metaSnap.val(),
+    treasures,
+    feed: feedSnap.exists() ? feedSnap.val() : {},
+    participants,
+    claims
+  };
 }
 
 async function joinLiveRoom(code, nickname) {
@@ -836,16 +918,15 @@ async function joinLiveRoom(code, nickname) {
   }
 
   try {
-    const roomSnap = await get(ref(db, `rooms_public/${cleanCode}`));
-    if (!roomSnap.exists()) {
+    const uid = state.user.uid;
+    const publicRoom = await fetchGranularRoomSnapshot(cleanCode, uid);
+    if (!publicRoom) {
       errEl.textContent = '존재하지 않는 게임방 코드입니다. 코드를 다시 확인해 주세요.';
       errEl.classList.remove('hidden');
       playErrorSound();
       return;
     }
 
-    const publicRoom = roomSnap.val();
-    const uid = state.user.uid;
     const existingPlayer = publicRoom.participants?.[uid];
     const currentTargetId = existingPlayer?.targetTreasureId;
     const targetStillAvailable =
@@ -886,7 +967,7 @@ async function joinLiveRoom(code, nickname) {
     document.getElementById('modal-join').classList.add('hidden');
     if (publicRoom.meta?.theme) setVisualTheme(publicRoom.meta.theme);
 
-    subscribeToActiveRoom(cleanCode);
+    subscribeToActiveRoom(cleanCode, publicRoom);
     switchTab('explore');
   } catch (err) {
     errEl.textContent = `입장 중 오류: ${err.message}`;
@@ -894,20 +975,35 @@ async function joinLiveRoom(code, nickname) {
   }
 }
 
-function subscribeToActiveRoom(roomCode) {
+function subscribeToActiveRoom(roomCode, initialSnapshot = null) {
   unsubscribeActiveRoom();
-  state.activeRoomUnsub = onValue(ref(db, `rooms_public/${roomCode}`), async snap => {
-    if (!snap.exists()) {
-      showToast('게임방이 종료되었습니다.');
-      leaveCurrentRoom();
-      return;
-    }
-    const publicRoom = snap.val();
-    const uid = state.user?.uid;
-    const view = buildPlayerRoomView(roomCode, publicRoom, uid);
+  const uid = state.user?.uid;
+  if (!uid) return;
 
-    // 내가 추적하던 보물을 다른 참가자가 방금 선점했는지 감지!
-    if (view.activeTreasure && view.activeTreasure.stolenBy) {
+  const roomCache = initialSnapshot
+    ? {
+        meta: initialSnapshot.meta || {},
+        treasures: initialSnapshot.treasures || {},
+        feed: initialSnapshot.feed || {},
+        participants: initialSnapshot.participants || {},
+        claims: initialSnapshot.claims || {}
+      }
+    : { meta: {}, treasures: {}, feed: {}, participants: {}, claims: {} };
+
+  if (!roomCache.participants[uid]) {
+    roomCache.participants[uid] = { nickname: state.nickname || '탐험가', solved: {} };
+  }
+  state.liveRoomCache = roomCache;
+
+  const claimUnsubsByTId = {};
+  let handlingStolen = false;
+
+  async function syncViewFromCache() {
+    if (state.mode !== 'LIVE' || state.roomCode !== roomCode) return;
+    const view = buildPlayerRoomView(roomCode, roomCache, uid);
+
+    if (view.activeTreasure && view.activeTreasure.stolenBy && !handlingStolen) {
+      handlingStolen = true;
       const stolenName = view.activeTreasure.name;
       const thief = view.activeTreasure.stolenBy;
       showAlertModal(
@@ -916,23 +1012,103 @@ function subscribeToActiveRoom(roomCode) {
         '한발 늦은 순간!',
         `추적 중이던 [${stolenName}] 보물을 방금 [${thief}]님이 먼저 발견했습니다! 남은 다른 보물로 타겟을 변경합니다.`
       );
-      const nextId = pickRandomUnclaimedTreasureId(publicRoom);
-      await update(ref(db, `rooms_public/${roomCode}/participants/${uid}`), {
-        nickname: state.nickname,
-        targetTreasureId: nextId || null,
-        lastActive: new Date().toISOString()
-      });
+      const nextId = pickRandomUnclaimedTreasureId(roomCache);
+      try {
+        await update(ref(db, `rooms_public/${roomCode}/participants/${uid}`), {
+          nickname: state.nickname,
+          targetTreasureId: nextId || null,
+          lastActive: new Date().toISOString()
+        });
+      } finally {
+        handlingStolen = false;
+      }
       return;
     }
 
     state.roomData = view;
-
     if (view.activeTreasure && view.activeTreasure.quizSolved) {
       await fetchUnlockedHintIfNeeded(roomCode, view.activeTreasure.id);
     }
-
     renderActiveHuntView();
-  });
+  }
+
+  function syncClaimListeners(treasuresObj) {
+    const tIds = Object.keys(treasuresObj || {});
+    Object.keys(claimUnsubsByTId).forEach(existingId => {
+      if (!tIds.includes(existingId)) {
+        claimUnsubsByTId[existingId].forEach(fn => { try { fn(); } catch (_) {} });
+        delete claimUnsubsByTId[existingId];
+        delete roomCache.claims[existingId];
+      }
+    });
+    tIds.forEach(tId => {
+      if (claimUnsubsByTId[tId]) return;
+      const updateClaimField = (field, val) => {
+        if (val === null || val === undefined) {
+          if (field === 'uid') delete roomCache.claims[tId];
+          else if (roomCache.claims[tId]) delete roomCache.claims[tId][field];
+        } else {
+          if (!roomCache.claims[tId]) roomCache.claims[tId] = {};
+          roomCache.claims[tId][field] = val;
+        }
+        syncViewFromCache();
+      };
+      const u1 = onValue(ref(db, `rooms_public/${roomCode}/claims/${tId}/uid`), s => updateClaimField('uid', s.exists() ? s.val() : null));
+      const u2 = onValue(ref(db, `rooms_public/${roomCode}/claims/${tId}/nickname`), s => updateClaimField('nickname', s.exists() ? s.val() : null));
+      const u3 = onValue(ref(db, `rooms_public/${roomCode}/claims/${tId}/claimedAt`), s => updateClaimField('claimedAt', s.exists() ? s.val() : null));
+      claimUnsubsByTId[tId] = [u1, u2, u3];
+      state.activeRoomUnsubs.push(u1, u2, u3);
+    });
+  }
+
+  state.activeRoomUnsubs.push(
+    onValue(ref(db, `rooms_public/${roomCode}/meta`), snap => {
+      if (!snap.exists()) {
+        showToast('게임방이 종료되었습니다.');
+        leaveCurrentRoom();
+        return;
+      }
+      roomCache.meta = snap.val();
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/treasures`), snap => {
+      roomCache.treasures = snap.exists() ? snap.val() : {};
+      syncClaimListeners(roomCache.treasures);
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/feed`), snap => {
+      roomCache.feed = snap.exists() ? snap.val() : {};
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/participants/${uid}/nickname`), snap => {
+      if (!roomCache.participants[uid]) roomCache.participants[uid] = {};
+      if (snap.exists()) roomCache.participants[uid].nickname = snap.val();
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/participants/${uid}/targetTreasureId`), snap => {
+      if (!roomCache.participants[uid]) roomCache.participants[uid] = {};
+      roomCache.participants[uid].targetTreasureId = snap.exists() ? snap.val() : null;
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/participants/${uid}/joinedAt`), snap => {
+      if (!roomCache.participants[uid]) roomCache.participants[uid] = {};
+      if (snap.exists()) roomCache.participants[uid].joinedAt = snap.val();
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/participants/${uid}/lastActive`), snap => {
+      if (!roomCache.participants[uid]) roomCache.participants[uid] = {};
+      if (snap.exists()) roomCache.participants[uid].lastActive = snap.val();
+      syncViewFromCache();
+    }),
+    onValue(ref(db, `rooms_public/${roomCode}/participants/${uid}/solved`), snap => {
+      if (!roomCache.participants[uid]) roomCache.participants[uid] = {};
+      roomCache.participants[uid].solved = snap.exists() ? snap.val() : {};
+      syncViewFromCache();
+    })
+  );
+
+  syncClaimListeners(roomCache.treasures);
+  syncViewFromCache();
 }
 
 function leaveCurrentRoom() {
@@ -1116,9 +1292,8 @@ async function handleQuizSubmit(e) {
 
 async function handleSkipTarget() {
   if (state.mode !== 'LIVE' || !state.user || !state.roomCode) return;
-  const snap = await get(ref(db, `rooms_public/${state.roomCode}`));
-  if (!snap.exists()) return;
-  const publicRoom = snap.val();
+  const publicRoom = await fetchGranularRoomSnapshot(state.roomCode, state.user.uid);
+  if (!publicRoom) return;
   const currentId = state.roomData?.activeTreasure?.id || null;
   const nextId = pickRandomUnclaimedTreasureId(publicRoom, currentId);
   if (!nextId) return;
@@ -1198,9 +1373,8 @@ async function submitClaimCode(rawCode) {
       timestamp: nowIso
     });
 
-    const latestSnap = await get(ref(db, `rooms_public/${state.roomCode}`));
-    const latestRoom = latestSnap.val();
-    const nextId = pickRandomUnclaimedTreasureId(latestRoom, t.id);
+    const latestRoom = await fetchGranularRoomSnapshot(state.roomCode, state.user.uid);
+    const nextId = latestRoom ? pickRandomUnclaimedTreasureId(latestRoom, t.id) : null;
 
     await update(ref(db, `rooms_public/${state.roomCode}/participants/${state.user.uid}`), {
       nickname: state.nickname,
@@ -1212,10 +1386,10 @@ async function submitClaimCode(rawCode) {
     closeARModal();
     openInteractiveChestCelebration(t, !nextId);
   } catch (_) {
-    // 거절 원인 판별: 이미 누가 선점했는지 확인
-    const claimCheck = await get(ref(db, `rooms_public/${state.roomCode}/claims/${t.id}`));
-    if (claimCheck.exists()) {
-      const winner = claimCheck.val()?.nickname || '다른 탐험가';
+    // 거절 원인 판별: 이미 누가 선점했는지 허용된 nickname 경로로만 확인
+    const claimNickSnap = await get(ref(db, `rooms_public/${state.roomCode}/claims/${t.id}/nickname`));
+    if (claimNickSnap.exists()) {
+      const winner = claimNickSnap.val() || '다른 탐험가';
       document.getElementById('modal-claim').classList.add('hidden');
       closeARModal();
       showAlertModal('☁️', 'A STEP TOO LATE', '한발 늦은 순간!', `조금 전 [${winner}]님이 먼저 이 보물을 발견했습니다!`);
