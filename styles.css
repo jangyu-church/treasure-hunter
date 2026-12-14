@@ -892,6 +892,11 @@ select {
   align-items: start;
 }
 
+.hunt-dashboard-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* 메인 스테이지 카드 (퀴즈 & 레이더) */
 .stage-card {
   background: var(--stage-bg);
@@ -899,6 +904,9 @@ select {
   border-radius: 22px;
   padding: 20px;
   box-shadow: var(--stage-shadow);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .finale-stage-card {
@@ -2377,9 +2385,38 @@ select {
     font-size: 21px;
   }
 
+  .stage-card {
+    padding: 16px 14px;
+  }
+
+  .radar-control-buttons {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .btn-sensor-connect,
+  .btn-ar-launch {
+    white-space: normal;
+    font-size: 12px;
+    padding: 9px 8px;
+    line-height: 1.25;
+  }
+
+  .sim-pad-buttons {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .btn-sim-action {
+    white-space: normal;
+    font-size: 11px;
+    padding: 7px 4px;
+    line-height: 1.2;
+  }
+
   .hologram-radar-disc {
-    width: 200px;
-    height: 200px;
+    width: min(190px, 56vw);
+    height: min(190px, 56vw);
   }
 
   .distance-number {
